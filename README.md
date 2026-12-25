@@ -6,7 +6,7 @@ Canales de audio Game, Chat y Media con ecualizador propio en Linux, y presets q
 
 ## Instalar
 
-El instalador es un solo archivo que se crea con los pasos de [Desarrollo](#desarrollo-con-docker). Ejecútalo con tu usuario, sin `sudo`:
+El instalador es un solo archivo que se crea con los pasos de [Desarrollo](#desarrollo-desde-windows-con-docker). Ejecútalo con tu usuario, sin `sudo`:
 
 ```sh
 sh nova-audio-0.4.0-x86_64.run
