@@ -6,25 +6,27 @@ Canales de audio Game, Chat y Media con ecualizador propio en Linux, y presets q
 
 ## Instalar
 
-El instalador es un solo archivo que se crea con los pasos de [Desarrollo](#desarrollo-desde-windows-con-docker). Ejecútalo con tu usuario, sin `sudo`:
+Descarga de [Releases](https://github.com/andresruizs/nova-audio/releases/latest) el paquete de tu sistema y ábrelo, o instálalo desde la terminal en la carpeta de descargas:
 
-```sh
-sh nova-audio-0.4.0-x86_64.run
-```
+| Sistema | Orden |
+|---|---|
+| Ubuntu 24.04, Debian 13, Mint 22 o posteriores | `sudo apt install ./nova-audio_*_amd64.deb` |
+| Fedora | `sudo dnf install ./nova-audio-*.x86_64.rpm` |
+| openSUSE Tumbleweed | `sudo zypper install --allow-unsigned-rpm ./nova-audio-*.x86_64.rpm` |
+| Arch y derivadas | `sudo pacman -U nova-audio-*-x86_64.pkg.tar.zst` |
 
-Instala lo que falte del sistema, los programas en tu carpeta personal y el permiso para usar el dongle; pide la contraseña solo si la necesita. Al acabar, abre «Nova Audio» desde el menú de aplicaciones. Arranca con la sesión.
+El sistema instala también lo que necesita. Después abre «Nova Audio» desde el menú de aplicaciones. Arranca con la sesión.
 
-- Con `--sin-ventana` instala solo el servicio y la terminal.
-- Para actualizar, ejecuta el instalador nuevo: conserva la configuración.
-- Para quitarlo, `--quitar`; la configuración se queda en `~/.config/nova-audio`.
+- **Actualizar:** al abrir la ventana se consulta si hay un release nuevo y aparece el botón «Actualizar». En la terminal, `nova-audio actualizar`. La configuración se conserva.
+- **Quitar:** `sudo apt remove nova-audio`, `sudo dnf remove nova-audio`, `sudo zypper remove nova-audio` o `sudo pacman -R nova-audio`. La configuración se queda en `~/.config/nova-audio`.
 
-Probado en contenedores de Ubuntu 24.04, Debian 13, Fedora y Arch. Hace falta un sistema de 64 bits (x86) con PipeWire 1.0 y libadwaita 1.5 o posteriores. En GNOME el icono de bandeja necesita la extensión [AppIndicator](https://extensions.gnome.org/extension/615/appindicator-support/).
+Hace falta un sistema de 64 bits (x86). En GNOME el icono de bandeja necesita la extensión [AppIndicator](https://extensions.gnome.org/extension/615/appindicator-support/). Si ya tenías la versión de `instalar.sh` o del archivo `.run`, quítala antes con `--quitar`.
 
 La batería y los ajustes de los auriculares **aún no se han probado con unos reales**, solo con un dongle simulado. Si la ventana dice «falta la regla udev», reconecta el dongle.
 
 ### Compilarlo
 
-`sh instalar.sh` hace lo mismo desde el código. El servicio necesita Rust 1.82 o posterior; la ventana, Rust 1.92 ([rustup](https://rustup.rs)).
+`sh instalar.sh` lo instala desde el código en tu carpeta personal; `sh instalar.sh --quitar` lo quita. Esta versión no se actualiza sola. El servicio necesita Rust 1.82 o posterior; la ventana, Rust 1.92 ([rustup](https://rustup.rs)).
 
 - Fedora: `sudo dnf install rust cargo clang-devel pipewire-devel libadwaita-devel`
 - Arch: `sudo pacman -S --needed rust clang pipewire libadwaita`
@@ -84,11 +86,16 @@ docker run --rm -v "$PWD:/src" -e CARGO_TARGET_DIR=/tmp/t nova-dev sh -c "cargo 
 
 `docker/dongle.py` simula el dongle. La prueba `flatpak` necesita además `--cap-add SYS_ADMIN --security-opt seccomp=unconfined --security-opt apparmor=unconfined`.
 
-Para crear el instalador en `dist/`:
+### Publicar una versión
+
+1. Cambia `version` en `Cargo.toml`, compila para que se actualice `Cargo.lock` y haz commit.
+2. Sube la etiqueta: `git tag v0.5.0 && git push origin v0.5.0`. También vale crear el release con esa etiqueta en la web de GitHub.
+
+GitHub pasa las pruebas, crea los paquetes y los añade al release. Para crearlos en `dist/` sin publicar:
 
 ```sh
-docker build -t nova-instalador docker/instalador
-docker run --rm -v "$PWD:/src" nova-instalador sh docker/instalador/crear.sh
+docker build -t nova-paquetes paquetes
+docker run --rm -v "$PWD:/src" nova-paquetes sh paquetes/crear.sh
 ```
 
 ## Licencia

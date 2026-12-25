@@ -1,0 +1,56 @@
+# Paquetes .deb, .rpm y de Arch. Los crea paquetes/crear.sh.
+name: nova-audio
+arch: amd64
+version: ${VERSION}
+maintainer: andresruizs <90988475+andresruizs@users.noreply.github.com>
+description: Canales de audio, ecualizador y presets por aplicación para el Arctis Nova 5/5X
+homepage: https://github.com/andresruizs/nova-audio
+license: GPL-3.0-or-later
+section: sound
+contents:
+  - { dst: /usr/lib/nova-audio, type: dir }
+  - { dst: /usr/share/doc/nova-audio, type: dir }
+  - { src: "${WORK}/nova-audio", dst: /usr/bin/nova-audio, expand: true, file_info: { mode: 0755 } }
+  - { src: "${WORK}/nova-audio-gui", dst: /usr/bin/nova-audio-gui, expand: true, file_info: { mode: 0755 } }
+  - { src: "${WORK}/nova-audio-tray", dst: /usr/bin/nova-audio-tray, expand: true, file_info: { mode: 0755 } }
+  - { src: "${WORK}/libnova_fx.so", dst: /usr/lib/nova-audio/libnova_fx.so, expand: true, file_info: { mode: 0644 } }
+  - { src: "${WORK}/nova-audio.service", dst: /usr/lib/systemd/user/nova-audio.service, expand: true, file_info: { mode: 0644 } }
+  - { src: "${WORK}/nova-audio-tray.service", dst: /usr/lib/systemd/user/nova-audio-tray.service, expand: true, file_info: { mode: 0644 } }
+  - { src: udev/70-nova5.rules, dst: /usr/lib/udev/rules.d/70-nova5.rules, file_info: { mode: 0644 } }
+  - { src: gui/local.nova_audio.Ventana.desktop, dst: /usr/share/applications/local.nova_audio.Ventana.desktop, file_info: { mode: 0644 } }
+  - { src: config.ejemplo.toml, dst: /usr/share/doc/nova-audio/config.ejemplo.toml, file_info: { mode: 0644 } }
+  - { src: LICENSE, dst: /usr/share/doc/nova-audio/LICENSE, file_info: { mode: 0644 } }
+  - { src: "${WORK}/LICENCIAS-DE-TERCEROS.txt", dst: /usr/share/doc/nova-audio/LICENCIAS-DE-TERCEROS.txt, expand: true, file_info: { mode: 0644 } }
+scripts:
+  postinstall: paquetes/instalado.sh
+  preremove: paquetes/quitar.sh
+archlinux:
+  scripts:
+    postupgrade: paquetes/instalado.sh
+# glibc y libadwaita: los de Ubuntu 24.04, donde se compila.
+overrides:
+  deb:
+    depends:
+      - libc6 (>= 2.39)
+      - libadwaita-1-0 (>= 1.5)
+      - libgtk-4-1 (>= 4.12)
+      - libpipewire-0.3-0t64 | libpipewire-0.3-0
+      - pipewire (>= 1.0)
+      - wireplumber
+      - curl
+    recommends: [pipewire-pulse]
+  rpm:
+    # Por biblioteca: los nombres de los paquetes cambian entre Fedora y openSUSE.
+    depends:
+      - glibc >= 2.39
+      - libadwaita-1.so.0()(64bit)
+      - libgtk-4.so.1()(64bit)
+      - libpipewire-0.3.so.0()(64bit)
+      - pipewire >= 1.0
+      - wireplumber
+      - curl
+    recommends: [pipewire-pulseaudio]
+  archlinux:
+    # pipewire-audio trae los filtros y no lo arrastra ninguno de los otros.
+    depends: [glibc, libadwaita, gtk4, libpipewire, pipewire, pipewire-audio, wireplumber, curl]
+    recommends: [pipewire-pulse]

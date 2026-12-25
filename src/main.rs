@@ -9,6 +9,7 @@ mod identify;
 mod ipc;
 mod process;
 mod protocol;
+mod update;
 mod volume;
 
 use nova_proto::{call, Channel, Headset, HeadsetSetting, Request, Status};
@@ -44,6 +45,7 @@ nova-audio usb estado               batería y ajustes; solo lee
 nova-audio usb escuchar             muestra los avisos según llegan
 nova-audio usb probar-eq            cambia el EQ interno 5 s y lo restaura
 
+nova-audio actualizar               instala la última versión publicada
 nova-audio ayuda                    este texto";
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -82,6 +84,8 @@ fn main() {
         ["usb", "estado"] => headset_status(),
         ["usb", "escuchar"] => listen(),
         ["usb", "probar-eq"] => try_hardware_eq(),
+        ["actualizar"] => update::run(),
+        ["actualizar", "--comprobar"] => update::check(),
         ["ayuda" | "--help" | "-h"] => {
             println!("{HELP}");
             Ok(())

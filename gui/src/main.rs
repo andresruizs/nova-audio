@@ -10,7 +10,7 @@ mod widgets;
 use adw::prelude::*;
 use nova_proto::{call, CallError, Request, Status};
 use std::cell::{Cell, RefCell};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -108,6 +108,49 @@ fn stopped_page(context: &Rc<Context>) -> adw::StatusPage {
         .build()
 }
 
+/// Aviso de versión nueva. Se consulta al abrir la ventana, sin bloquearla; sin red no aparece.
+fn update_banner(context: &Rc<Context>) -> adw::Banner {
+    fn command(args: &'static [&'static str]) -> Result<String, String> {
+        let program = std::env::current_exe().map(|p| p.with_file_name("nova-audio"));
+        // Sin terminal, la contraseña se pide en una ventana.
+        let output = program.and_then(|p| Command::new(p).args(args).stdin(Stdio::null()).output());
+        let output = output.map_err(|e| e.to_string())?;
+        if output.status.success() {
+            Ok(String::from_utf8_lossy(&output.stdout).trim().into())
+        } else {
+            Err(String::from_utf8_lossy(&output.stderr).trim().into())
+        }
+    }
+
+    let banner = adw::Banner::builder().button_label("Actualizar").use_markup(false).build();
+    let found = banner.clone();
+    gtk::glib::spawn_future_local(async move {
+        let version = gtk::gio::spawn_blocking(|| command(&["actualizar", "--comprobar"])).await;
+        if let Ok(Ok(version)) = version {
+            found.set_title(&format!("Versión {version} disponible"));
+            found.set_revealed(!version.is_empty());
+        }
+    });
+    let context = context.clone();
+    banner.connect_button_clicked(move |banner| {
+        let (banner, context) = (banner.clone(), context.clone());
+        banner.set_sensitive(false);
+        gtk::glib::spawn_future_local(async move {
+            let result = gtk::gio::spawn_blocking(|| command(&["actualizar"])).await;
+            banner.set_sensitive(true);
+            match result {
+                Ok(Ok(_)) => {
+                    banner.set_revealed(false);
+                    context.toast("Actualizado; vuelve a abrir la ventana para terminar");
+                }
+                Ok(Err(e)) => context.toast(e.lines().last().unwrap_or("No se pudo actualizar")),
+                Err(_) => context.toast("No se pudo actualizar"),
+            }
+        });
+    });
+    banner
+}
+
 fn build(app: &adw::Application) {
     if let Some(window) = app.active_window() {
         window.present();
@@ -162,6 +205,7 @@ fn build(app: &adw::Application) {
 
     let layout = adw::ToolbarView::new();
     layout.add_top_bar(&header);
+    layout.add_top_bar(&update_banner(&context));
     layout.set_content(Some(&context.toasts));
     layout.add_bottom_bar(&bar);
     let window = adw::ApplicationWindow::builder()

@@ -4,7 +4,7 @@
 #   sh instalar.sh                 todo
 #   sh instalar.sh --sin-ventana   solo el servicio y la terminal
 #   sh instalar.sh --quitar        lo desinstala y conserva la configuración
-# Usa los programas de compilado/ si están (instalador de un archivo); si no, los compila.
+# Es para usarlo desde el código; los releases traen paquetes para cada sistema.
 set -eu
 cd "$(dirname "$0")"
 if [ "$(id -u)" = 0 ]; then
@@ -31,14 +31,10 @@ fi
 window=1
 if [ "${1:-}" = --sin-ventana ]; then window=; fi
 
-if [ -d compilado ]; then
-    release=compilado
-else
-    release="${CARGO_TARGET_DIR:-target}/release"
-    cargo build --release --locked
-    if [ -n "$window" ]; then
-        cargo build --release --locked -p nova-audio-gui -p nova-audio-tray
-    fi
+release="${CARGO_TARGET_DIR:-target}/release"
+cargo build --release --locked
+if [ -n "$window" ]; then
+    cargo build --release --locked -p nova-audio-gui -p nova-audio-tray
 fi
 
 # Lo que falta para que funcione, no para compilarlo.
@@ -57,7 +53,7 @@ if [ -n "$(missing)" ]; then
     elif command -v dnf >/dev/null; then
         sudo dnf install pipewire pipewire-pulseaudio wireplumber ${window:+libadwaita}
     elif command -v pacman >/dev/null; then
-        sudo pacman -S --needed pipewire pipewire-pulse wireplumber ${window:+libadwaita}
+        sudo pacman -S --needed pipewire pipewire-audio pipewire-pulse wireplumber ${window:+libadwaita}
     elif command -v zypper >/dev/null; then
         sudo zypper install pipewire pipewire-pulseaudio wireplumber ${window:+libadwaita-1-0}
     fi
