@@ -2,16 +2,39 @@
 //!
 //! Fuentes: documentación pública de HeadsetControl y Arctis Sound Manager.
 
+use nova_proto::{Curve, Kind};
+
 pub const VENDOR: u16 = 0x1038;
-pub const PRODUCTS: [u16; 4] = [0x2232, 0x2253, 0x2255, 0x2264];
+/// El único modelo sin rueda ChatMix.
+pub const NOVA_5: u16 = 0x2232;
+pub const PRODUCTS: [u16; 4] = [NOVA_5, 0x2253, 0x2255, 0x2264];
 pub const MSG_SIZE: usize = 64;
 pub const BANDS: usize = 10;
 
 pub const CMD_STATUS: u8 = 0xb0;
 pub const CMD_READ_AUDIO: u8 = 0x20;
 const CMD_EQ: u8 = 0x33;
+/// Graba lo anterior en la memoria de los auriculares.
+pub const CMD_SAVE: u8 = 0x09;
+pub const CMD_LIMITER: u8 = 0x27;
+pub const CMD_MIC_VOLUME: u8 = 0x37;
+pub const CMD_SIDETONE: u8 = 0x39;
+pub const CMD_AUTO_OFF: u8 = 0xa3;
+pub const CMD_LED: u8 = 0xae;
 
 const FREQ_DISABLED: u16 = 20001;
+
+/// Mensaje listo para escribir: el primer byte es el identificador de informe (0, no numerado).
+pub fn packet(command: &[u8]) -> [u8; MSG_SIZE + 1] {
+    let mut packet = [0; MSG_SIZE + 1];
+    packet[1..=command.len()].copy_from_slice(command);
+    packet
+}
+
+/// Código del brillo de la luz, de 0 (apagada) a 3.
+pub fn led(level: u8) -> u8 {
+    [0, 1, 4, 10][usize::from(level.min(3))]
+}
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Event {
@@ -87,6 +110,25 @@ impl AudioSettings {
     }
 }
 
+/// Las bandas de una curva que hacen algo.
+pub fn from_curve(curve: &Curve) -> Vec<HwBand> {
+    (0..BANDS)
+        .filter(|i| curve.gains[*i] != 0.0 || !curve.types[*i].uses_gain())
+        .map(|i| HwBand {
+            freq: curve.freqs[i].round() as u16,
+            kind: match curve.types[i] {
+                Kind::Peak => 1,
+                Kind::LowPass => 2,
+                Kind::HighPass => 3,
+                Kind::LowShelf => 4,
+                Kind::HighShelf => 5,
+            },
+            gain_db: curve.gains[i],
+            q: curve.q[i],
+        })
+        .collect()
+}
+
 /// Comando de EQ con bandas ya codificadas. No lo guarda en la memoria de los auriculares.
 pub fn eq_command_raw(raw: &[u8; BANDS * 6]) -> Vec<u8> {
     let mut cmd = vec![CMD_EQ];
@@ -112,7 +154,10 @@ pub fn encode_bands(bands: &[HwBand]) -> Result<[u8; BANDS * 6], String> {
             || !(-10.0..=10.0).contains(&b.gain_db)
             || !(0.2..=10.0).contains(&b.q)
         {
-            return Err(format!("banda {} fuera de rango: {b:?}", i + 1));
+            return Err(format!(
+                "la banda de {} Hz no cabe en los auriculares: admiten ±10 dB y Q de 0.2 a 10",
+                b.freq
+            ));
         }
         out[..2].copy_from_slice(&b.freq.to_le_bytes());
         out[2] = b.kind;
@@ -158,6 +203,15 @@ mod tests {
         assert_eq!(s.bands(), bands);
         assert_eq!((s.mic_volume, s.sidetone, s.limiter), (15, 4, true));
         assert_eq!(eq_command_raw(&s.raw_bands)[1..], raw);
+    }
+
+    #[test]
+    fn convierte_una_curva() {
+        let mut c = Curve::from_gains([0.0, 0.0, 3.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, -4.0]);
+        c.types[0] = Kind::HighPass;
+        let bands = from_curve(&c);
+        assert_eq!(bands.iter().map(|b| (b.freq, b.kind)).collect::<Vec<_>>(), [(32, 3), (125, 1), (16000, 5)]);
+        assert!(encode_bands(&bands).is_ok());
     }
 
     #[test]

@@ -2,7 +2,10 @@
 
 mod apps;
 mod equalizer;
+mod headset;
+mod microphone;
 mod mixer;
+mod widgets;
 
 use adw::prelude::*;
 use nova_proto::{call, CallError, Request, Status};
@@ -121,17 +124,23 @@ fn build(app: &adw::Application) {
     let (mixer, refresh_mixer) = mixer::build(&context);
     let equalizer = equalizer::Equalizer::new(&context);
     let (apps, refresh_apps) = apps::build(&context);
+    let (microphone, refresh_microphone) = microphone::build(&context);
+    let (headset, refresh_headset) = headset::build(&context);
 
     let views = adw::ViewStack::new();
     views.add_titled_with_icon(&mixer, Some("mixer"), "Mezclador", "audio-volume-high-symbolic");
     views.add_titled_with_icon(&equalizer.page, Some("eq"), "Ecualizador", "preferences-other-symbolic");
     views.add_titled_with_icon(&apps, Some("apps"), "Aplicaciones", "view-grid-symbolic");
+    views.add_titled_with_icon(&microphone, Some("mic"), "Micrófono", "audio-input-microphone-symbolic");
+    views.add_titled_with_icon(&headset, Some("headset"), "Auriculares", "audio-headphones-symbolic");
 
     let eq = equalizer.clone();
     context.pages.replace(vec![
         Box::new(refresh_mixer),
         Box::new(move |status| eq.refresh(status)),
         Box::new(refresh_apps),
+        Box::new(refresh_microphone),
+        Box::new(refresh_headset),
     ]);
 
     context.stack.add_named(&views, Some("pages"));
@@ -142,20 +151,36 @@ fn build(app: &adw::Application) {
     let switcher =
         adw::ViewSwitcher::builder().stack(&views).policy(adw::ViewSwitcherPolicy::Wide).build();
     header.set_title_widget(Some(&switcher));
+    // En una ventana estrecha las páginas pasan abajo.
+    let bar = adw::ViewSwitcherBar::builder().stack(&views).build();
+    let (top, bottom) = (switcher.clone(), bar.clone());
     context.stack.connect_visible_child_name_notify(move |stack| {
-        switcher.set_visible(stack.visible_child_name().as_deref() == Some("pages"));
+        let running = stack.visible_child_name().as_deref() == Some("pages");
+        top.set_visible(running);
+        bottom.set_visible(running);
     });
 
     let layout = adw::ToolbarView::new();
     layout.add_top_bar(&header);
     layout.set_content(Some(&context.toasts));
+    layout.add_bottom_bar(&bar);
     let window = adw::ApplicationWindow::builder()
         .application(app)
         .title("Nova Audio")
-        .default_width(720)
+        .default_width(860)
         .default_height(780)
+        .width_request(360)
+        .height_request(400)
         .content(&layout)
         .build();
+    let narrow = adw::Breakpoint::new(adw::BreakpointCondition::new_length(
+        adw::BreakpointConditionLengthType::MaxWidth,
+        820.0,
+        adw::LengthUnit::Sp,
+    ));
+    narrow.add_setter(&bar, "reveal", Some(&true.to_value()));
+    narrow.add_setter(&header, "title-widget", Some(&None::<gtk::Widget>.to_value()));
+    window.add_breakpoint(narrow);
 
     context.receive(call(&Request::Status));
     let (weak, eq) = (window.downgrade(), equalizer.clone());

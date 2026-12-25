@@ -22,8 +22,13 @@ impl Default for Volume {
 }
 
 impl Volume {
-    pub fn props(self) -> Vec<u8> {
-        let linear = (f32::from(self.percent) / 100.0).powi(3);
+    /// Amplitud de un porcentaje en la escala cúbica.
+    pub fn linear(percent: u8) -> f32 {
+        (f32::from(percent) / 100.0).powi(3)
+    }
+
+    pub fn props(self, channels: usize) -> Vec<u8> {
+        let linear = Self::linear(self.percent);
         let object = Value::Object(pod::Object {
             type_: SPA_TYPE_OBJECT_Props,
             id: SPA_PARAM_Props,
@@ -31,7 +36,7 @@ impl Volume {
                 pod::Property::new(SPA_PROP_mute, Value::Bool(self.mute)),
                 pod::Property::new(
                     SPA_PROP_channelVolumes,
-                    Value::ValueArray(ValueArray::Float(vec![linear; 2])),
+                    Value::ValueArray(ValueArray::Float(vec![linear; channels])),
                 ),
             ],
         });
@@ -89,7 +94,7 @@ mod tests {
         for percent in [0, 1, 33, 50, 99, 100] {
             let sent = Volume { percent, mute: percent == 50 };
             let mut read = Volume::default();
-            read.update(&sent.props());
+            read.update(&sent.props(2));
             assert_eq!(read, sent);
         }
         let mut v = Volume { percent: 7, mute: true };

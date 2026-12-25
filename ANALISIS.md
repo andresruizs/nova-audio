@@ -153,7 +153,18 @@ Ventana GTK4/libadwaita con mezclador, ecualizador y aplicaciones. Se hizo antes
 - El servicio recuerda el volumen de cada canal en `~/.local/state/nova-audio/volumes.json`.
 - La vista previa del ecualizador caduca sola a los 5 s si la ventana se cierra de golpe.
 
-Pendiente de la interfaz: icono de bandeja con batería, ajustes de los auriculares y ordenar prioridades.
+## 10. Resultados del resto de funciones (2026-12-25)
+
+Hecho: ajustes de los auriculares y ChatMix, micrófono, volumen inteligente, envolvente 7.1, importación de presets, prioridades y bandeja.
+
+- **Efectos propios.** Los filtros van en un complemento LADSPA (`fx/`) que carga el `filter-chain` de PipeWire. Sustituye a los de PipeWire porque `bq_raw` exige una configuración fija y pisa los valores al reactivarse, y `noisegate` se queda cerrada si no se le da un nivel. Además, el fundido entre presets ocurre dentro del efecto: el mayor salto baja de 0,03 a menos de 0,001 y solo se calcula una curva en reposo.
+- **Reducción de ruido:** RNNoise (`nnnoiseless`), 10 ms de retraso. En un ruido de ventilador, de -34 a -94 dB.
+- **Envolvente:** modelo esférico de cabeza (Brown y Duda), sin medidas de terceros ni sus licencias. Es sencillo; con HRTF medidas sonaría más preciso. Con sonido normal en estéreo varía 1 dB, pero colorea algunas frecuencias: es para contenido 7.1.
+- **Auriculares sin sondeo:** se escucha el dongle y los cambios de `/dev`. El estado se pide una vez al conectar o encender. Lo que cambia una app no se graba en su memoria.
+- **Flatpak:** PipeWire da el proceso real a los clientes nativos; en los de PulseAudio se busca por `NSpid`. Probado con un aislamiento simulado, no con Flatpak.
+- **Consumo:** en reposo, 0 despertares del servicio en 10 s, también con el dongle y la bandeja conectados. Servicio 7 MB, canales 10 MB, bandeja 5 MB. Con un canal sonando, alrededor del 1 % de un núcleo.
+
+Sin probar: auriculares reales, systemd real, juegos con Proton, latencia y un escritorio completo.
 
 ## Fuentes
 

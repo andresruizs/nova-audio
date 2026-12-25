@@ -1,12 +1,12 @@
 //! Salida, volumen y preset de cada canal.
 
+use crate::widgets::{switch, DeviceRow};
 use crate::{position, set_options, Context};
 use adw::prelude::*;
-use nova_proto::{Channel, ChannelStatus, Request, Status};
-use std::cell::RefCell;
+use nova_proto::{Channel, Request, Status};
 use std::rc::Rc;
 
-struct Strip {
+pub struct Strip {
     channel: Channel,
     volume: gtk::Scale,
     percent: gtk::Label,
@@ -17,7 +17,7 @@ struct Strip {
 }
 
 impl Strip {
-    fn new(context: &Rc<Context>, channel: Channel) -> (Rc<Self>, adw::PreferencesGroup) {
+    pub fn new(context: &Rc<Context>, channel: Channel) -> (Rc<Self>, adw::PreferencesGroup) {
         let volume = gtk::Scale::with_range(gtk::Orientation::Horizontal, 0.0, 100.0, 1.0);
         volume.set_hexpand(true);
         volume.set_size_request(220, -1);
@@ -92,7 +92,9 @@ impl Strip {
         });
     }
 
-    fn refresh(&self, status: &Status, channel: &ChannelStatus, names: &[String]) {
+    pub fn refresh(&self, status: &Status) {
+        let Some(channel) = status.channels.iter().find(|c| c.channel == self.channel) else { return };
+        let names: Vec<String> = status.presets.iter().map(|p| p.name.clone()).collect();
         self.volume.set_sensitive(channel.available);
         // Mientras se arrastra, el valor redondeado no debe tirar del control.
         if self.volume.value().round() as u8 != channel.volume {
@@ -100,8 +102,8 @@ impl Strip {
         }
         self.percent.set_label(&format!("{} %", channel.volume));
         self.mute.set_active(channel.mute);
-        set_options(&self.presets, names);
-        self.preset.set_selected(position(names, &channel.preset));
+        set_options(&self.presets, &names);
+        self.preset.set_selected(position(&names, &channel.preset));
         let app = channel.app.as_ref().map(|key| {
             status.apps.iter().find(|a| a.app == *key).and_then(|a| a.name.as_ref()).unwrap_or(key)
         });
@@ -118,57 +120,36 @@ impl Strip {
 
 pub fn build(context: &Rc<Context>) -> (adw::PreferencesPage, impl Fn(&Status)) {
     let page = adw::PreferencesPage::new();
-
-    let outputs = gtk::StringList::new(&[]);
-    let output = adw::ComboRow::builder().title("Salida").use_markup(false).model(&outputs).build();
-    // `node.name` de cada opción; la primera es la automática.
-    let names: Rc<RefCell<Vec<Option<String>>>> = Rc::default();
+    let output = DeviceRow::new(context, "Salida", |output| Request::SetOutput { output });
     let group = adw::PreferencesGroup::new();
-    group.add(&output);
+    group.add(&output.row);
     page.add(&group);
-    let (ctx, options) = (context.clone(), names.clone());
-    output.connect_selected_notify(move |row| {
-        if !ctx.is_updating() {
-            let chosen = options.borrow().get(row.selected() as usize).cloned();
-            if let Some(output) = chosen {
-                ctx.send(&Request::SetOutput { output });
-            }
-        }
-    });
 
-    let strips = Channel::ALL.map(|channel| {
+    let spatial = switch(
+        context,
+        "Sonido envolvente",
+        "Para juegos en 7.1; al cambiarlo hay un corte breve",
+        |on| Request::SetSpatial { on },
+    );
+    let strips = Channel::PLAYBACK.map(|channel| {
         let (strip, group) = Strip::new(context, channel);
+        let leveler = switch(context, "Volumen inteligente", "Iguala lo flojo y lo fuerte", move |on| {
+            Request::SetLeveler { channel, on }
+        });
+        group.add(&leveler);
+        if channel == Channel::Game {
+            group.add(&spatial);
+        }
         page.add(&group);
-        strip
+        (strip, leveler)
     });
 
     let refresh = move |status: &Status| {
-        let describe = |name: &str| {
-            status.outputs.iter().find(|o| o.name == name).map_or(name, |o| &o.description).to_owned()
-        };
-        let mut labels = vec!["Automática".to_owned()];
-        let mut values = vec![None];
-        for o in &status.outputs {
-            labels.push(o.description.clone());
-            values.push(Some(o.name.clone()));
-        }
-        // La configurada puede estar desconectada.
-        if let Some(name) = status.configured_output.as_ref().filter(|n| !values.contains(&Some((*n).clone()))) {
-            labels.push(format!("{name} (desconectada)"));
-            values.push(Some(name.clone()));
-        }
-        let selected = values.iter().position(|v| *v == status.configured_output).unwrap_or(0);
-        names.replace(values);
-        set_options(&outputs, &labels);
-        output.set_selected(selected as u32);
-        output.set_subtitle(&match &status.output {
-            Some(name) => format!("Sonando por {}", describe(name)),
-            None => "No hay ninguna salida".into(),
-        });
-
-        let presets: Vec<String> = status.presets.iter().map(|p| p.name.clone()).collect();
-        for (strip, channel) in strips.iter().zip(&status.channels) {
-            strip.refresh(status, channel, &presets);
+        output.refresh(&status.outputs, status.output.as_deref(), status.configured_output.as_deref());
+        spatial.set_active(status.spatial);
+        for (strip, leveler) in &strips {
+            strip.refresh(status);
+            leveler.set_active(status.channels.iter().any(|c| c.channel == strip.channel && c.leveler));
         }
     };
     (page, refresh)

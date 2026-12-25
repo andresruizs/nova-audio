@@ -5,6 +5,24 @@ use std::collections::HashMap;
 use std::io;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 
+pub fn new_epoll() -> io::Result<OwnedFd> {
+    // SAFETY: llamada sin punteros.
+    owned(unsafe { libc::epoll_create1(libc::EPOLL_CLOEXEC) })
+}
+
+/// Añade `fd` al conjunto; cerrarlo lo retira.
+pub fn watch(epoll: &OwnedFd, fd: &impl AsRawFd, data: u64) -> io::Result<()> {
+    let mut event = libc::epoll_event { events: libc::EPOLLIN as u32, u64: data };
+    // SAFETY: ambos descriptores están abiertos y `event` es válido.
+    let r = unsafe {
+        libc::epoll_ctl(epoll.as_raw_fd(), libc::EPOLL_CTL_ADD, fd.as_raw_fd(), &mut event)
+    };
+    if r < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
 /// Avisa del final de procesos con pidfd, agrupados en un solo epoll.
 pub struct ProcessWatcher {
     pub epoll: OwnedFd,
@@ -21,9 +39,7 @@ fn owned(fd: libc::c_int) -> io::Result<OwnedFd> {
 
 impl ProcessWatcher {
     pub fn new() -> io::Result<Self> {
-        // SAFETY: llamada sin punteros.
-        let epoll = owned(unsafe { libc::epoll_create1(libc::EPOLL_CLOEXEC) })?;
-        Ok(Self { epoll, pidfds: RefCell::default() })
+        Ok(Self { epoll: new_epoll()?, pidfds: RefCell::default() })
     }
 
     pub fn add(&self, pid: i32) -> io::Result<()> {
@@ -32,14 +48,7 @@ impl ProcessWatcher {
         }
         // SAFETY: llamada sin punteros.
         let fd = owned(unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) } as libc::c_int)?;
-        let mut event = libc::epoll_event { events: libc::EPOLLIN as u32, u64: pid as u64 };
-        // SAFETY: ambos descriptores están abiertos y `event` es válido.
-        let r = unsafe {
-            libc::epoll_ctl(self.epoll.as_raw_fd(), libc::EPOLL_CTL_ADD, fd.as_raw_fd(), &mut event)
-        };
-        if r < 0 {
-            return Err(io::Error::last_os_error());
-        }
+        watch(&self.epoll, &fd, pid as u64)?;
         self.pidfds.borrow_mut().insert(pid, fd);
         Ok(())
     }

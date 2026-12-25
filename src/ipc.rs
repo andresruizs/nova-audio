@@ -19,7 +19,11 @@ pub fn listen() -> io::Result<UnixListener> {
     UnixListener::bind(&path)
 }
 
-pub fn serve(listener: &UnixListener, handle: impl FnOnce(Request) -> Reply) -> io::Result<()> {
+/// Atiende una conexión. Si pide seguir el estado, la devuelve para enviarle los cambios.
+pub fn serve(
+    listener: &UnixListener,
+    handle: impl FnOnce(Request) -> Reply,
+) -> io::Result<Option<UnixStream>> {
     let (mut stream, _) = listener.accept()?;
     stream.set_read_timeout(Some(TIMEOUT))?;
     stream.set_write_timeout(Some(TIMEOUT))?;
@@ -27,11 +31,16 @@ pub fn serve(listener: &UnixListener, handle: impl FnOnce(Request) -> Reply) -> 
     BufReader::new((&stream).take(MAX_REQUEST)).read_line(&mut line)?;
     // Conexión de prueba de otro servicio que intenta arrancar.
     if line.is_empty() {
-        return Ok(());
+        return Ok(None);
     }
     let reply = match serde_json::from_str(&line) {
+        Ok(Request::Watch) => {
+            stream.set_nonblocking(true)?;
+            return Ok(Some(stream));
+        }
         Ok(request) => handle(request),
         Err(e) => Err(format!("petición no válida: {e}")),
     };
-    stream.write_all(serde_json::to_string(&reply)?.as_bytes())
+    stream.write_all(serde_json::to_string(&reply)?.as_bytes())?;
+    Ok(None)
 }

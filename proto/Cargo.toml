@@ -4,6 +4,7 @@ version = "0.3.0"
 edition = "2021"
 rust-version = "1.82"
 description = "Tipos y mensajes que comparten el servicio, la terminal y la ventana"
+license = "GPL-3.0-or-later"
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }

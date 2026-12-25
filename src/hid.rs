@@ -4,6 +4,7 @@ use crate::protocol::{self, AudioSettings, Event, MSG_SIZE};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::os::fd::AsRawFd;
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -33,9 +34,16 @@ fn interface_number(hid_device: &Path) -> Option<u8> {
     u8::from_str_radix(fs::read_to_string(usb_interface).ok()?.trim(), 16).ok()
 }
 
-fn find() -> io::Result<(u16, PathBuf, Option<PathBuf>)> {
+/// `/sys` o `/dev`. Las pruebas usan un árbol falso con `NOVA_AUDIO_SYSROOT`.
+pub fn root(dir: &str) -> PathBuf {
+    let root = std::env::var_os("NOVA_AUDIO_SYSROOT").unwrap_or_else(|| "/".into());
+    PathBuf::from(root).join(dir)
+}
+
+/// Producto, interfaz de comandos e interfaz de avisos.
+pub fn find() -> io::Result<(u16, PathBuf, Option<PathBuf>)> {
     let (mut product, mut command, mut events) = (0, None, None);
-    for entry in fs::read_dir("/sys/class/hidraw")
+    for entry in fs::read_dir(root("sys/class/hidraw"))
         .map_err(|e| err(format!("no hay dispositivos hidraw: {e}")))?
         .flatten()
     {
@@ -45,7 +53,7 @@ fn find() -> io::Result<(u16, PathBuf, Option<PathBuf>)> {
         if vendor != protocol::VENDOR || !protocol::PRODUCTS.contains(&id) {
             continue;
         }
-        let node = Path::new("/dev").join(entry.file_name());
+        let node = root("dev").join(entry.file_name());
         match interface_number(&device) {
             Some(IFACE_COMMAND) => (product, command) = (id, Some(node)),
             Some(IFACE_EVENTS) => events = Some(node),
@@ -56,10 +64,11 @@ fn find() -> io::Result<(u16, PathBuf, Option<PathBuf>)> {
     Ok((product, command, events))
 }
 
-fn open(path: &Path) -> io::Result<File> {
+pub fn open(path: &Path, nonblocking: bool) -> io::Result<File> {
     OpenOptions::new()
         .read(true)
         .write(true)
+        .custom_flags(if nonblocking { libc::O_NONBLOCK } else { 0 } | libc::O_NOCTTY)
         .open(path)
         .map_err(|e| err(format!("{}: {e} (¿falta la regla udev?)", path.display())))
 }
@@ -68,17 +77,14 @@ impl Dongle {
     pub fn open() -> io::Result<Self> {
         let (product, command, events) = find()?;
         Ok(Self {
-            command: open(&command)?,
-            events: events.as_deref().map(open).transpose()?,
+            command: open(&command, false)?,
+            events: events.as_deref().map(|p| open(p, false)).transpose()?,
             product,
         })
     }
 
     pub fn send(&mut self, cmd: &[u8]) -> io::Result<()> {
-        // El primer byte es el identificador de informe (0, no numerado).
-        let mut buf = [0u8; MSG_SIZE + 1];
-        buf[1..=cmd.len()].copy_from_slice(cmd);
-        self.command.write_all(&buf)
+        self.command.write_all(&protocol::packet(cmd))
     }
 
     /// Bloquea hasta recibir un mensaje de cualquiera de las dos interfaces.

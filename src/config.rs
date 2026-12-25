@@ -1,20 +1,32 @@
 //! Configuración en `~/.config/nova-audio/config.toml`.
 
 use crate::engine::{Engine, Rule};
-use nova_proto::{App as AppStatus, Channel, Curve, Preset};
+use crate::headset;
+use nova_proto::{App as AppStatus, AppRule, Channel, Curve, HeadsetSetting, Kind, Preset};
 use serde::Deserialize;
 use std::collections::{BTreeMap, HashSet};
 use std::io;
+use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 use toml_edit::DocumentMut;
 
-#[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct App {
-    /// Clave que muestra `nova-audio estado`, p. ej. `steam:730`.
-    pub app: String,
-    pub channel: Channel,
-    pub preset: Option<String>,
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Microphone {
+    pub denoise: bool,
+    /// Umbral en dB de la puerta de ruido.
+    pub gate: Option<f32>,
+}
+
+/// Ajustes de los auriculares; los que faltan no se tocan.
+#[derive(Debug, Default, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct HeadsetConfig {
+    pub sidetone: Option<u8>,
+    pub mic_volume: Option<u8>,
+    pub limiter: Option<bool>,
+    pub auto_off: Option<u8>,
+    pub led: Option<u8>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -22,23 +34,50 @@ pub struct App {
 pub struct Config {
     /// `node.name` de la salida. Sin él se buscan los auriculares.
     pub output: Option<String>,
+    /// `node.name` del micrófono. Sin él se busca el de los auriculares.
+    pub input: Option<String>,
+    /// Canales con volumen inteligente.
+    pub leveler: Vec<Channel>,
+    /// Sonido envolvente en Game.
+    pub spatial: bool,
+    pub microphone: Microphone,
+    pub headset: HeadsetConfig,
     /// Preset habitual de cada canal.
     channels: BTreeMap<Channel, String>,
     /// De mayor a menor prioridad.
-    apps: Vec<App>,
+    apps: Vec<AppRule>,
     presets: BTreeMap<String, Curve>,
     /// Presets escritos en el archivo, a diferencia de los de serie.
     #[serde(skip)]
     custom: HashSet<String>,
 }
 
+const GATE_RANGE: RangeInclusive<f32> = -80.0..=-10.0;
 const DEFAULT_PRESET: &str = "plano";
 
-fn builtin() -> [(&'static str, Curve); 3] {
-    [
+/// Puntos de partida genéricos, sin medir unos auriculares concretos.
+fn builtin() -> Vec<(&'static str, Curve)> {
+    let mut clean = Curve::from_gains([0.0, 0.0, -2.0, -2.0, 0.0, 0.0, 2.0, 3.0, 1.0, 0.0]);
+    clean.types[0] = Kind::HighPass;
+    clean.freqs[0] = 90.0;
+    clean.q[0] = 0.7;
+    let mut radio = Curve::from_gains([0.0, 0.0, 3.0, 1.0, -1.0, 0.0, 2.0, 3.0, 0.0, -2.0]);
+    (radio.types[0], radio.freqs[0], radio.q[0]) = (Kind::HighPass, 70.0, 0.7);
+    vec![
         (DEFAULT_PRESET, Curve::default()),
         ("graves", Curve::from_gains([5.0, 5.0, 3.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0])),
         ("pasos", Curve::from_gains([-6.0, -4.0, -2.0, 0.0, 0.0, 2.0, 5.0, 4.0, 1.0, 0.0])),
+        ("disparos y pasos", Curve::from_gains([-3.0, -2.0, -1.0, -1.0, 0.0, 1.0, 4.0, 4.0, 2.0, 1.0])),
+        ("mundo abierto", Curve::from_gains([3.0, 2.0, 1.0, 0.0, -1.0, 0.0, 1.0, 2.0, 2.0, 2.0])),
+        ("carreras", Curve::from_gains([4.0, 4.0, 2.0, 0.0, -1.0, 0.0, 1.0, 1.0, 0.0, -1.0])),
+        ("terror", Curve::from_gains([4.0, 2.0, 0.0, -1.0, 0.0, 1.0, 2.0, 3.0, 3.0, 2.0])),
+        ("cine", Curve::from_gains([4.0, 3.0, 1.0, -1.0, 0.0, 1.0, 2.0, 2.0, 1.0, 1.0])),
+        ("música", Curve::from_gains([3.0, 2.0, 0.0, -1.0, -1.0, 0.0, 0.0, 1.0, 2.0, 2.0])),
+        ("agudos", Curve::from_gains([0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 3.0, 4.0, 4.0])),
+        ("diálogos", Curve::from_gains([-4.0, -3.0, -2.0, 0.0, 1.0, 3.0, 4.0, 3.0, 0.0, -1.0])),
+        ("noche", Curve::from_gains([-8.0, -6.0, -3.0, 0.0, 1.0, 1.0, 1.0, 0.0, -2.0, -3.0])),
+        ("micro claro", clean),
+        ("micro radio", radio),
     ]
 }
 
@@ -103,8 +142,32 @@ impl Config {
                 return Err(format!("el preset «{name}» no existe"));
             }
         }
+        if config.leveler.contains(&Channel::Mic) {
+            return Err("el volumen inteligente es para game, chat y media".into());
+        }
+        if config.microphone.gate.is_some_and(|g| !GATE_RANGE.contains(&g)) {
+            return Err("la puerta de ruido va de -80 a -10 dB".into());
+        }
+        let h = &config.headset;
+        let checks = [
+            h.sidetone.map(HeadsetSetting::Sidetone),
+            h.mic_volume.map(HeadsetSetting::MicVolume),
+            h.auto_off.map(HeadsetSetting::AutoOff),
+            h.led.map(HeadsetSetting::Led),
+        ];
+        checks.into_iter().flatten().try_for_each(headset::check)?;
         let mut seen = HashSet::new();
         for a in &config.apps {
+            if a.channel == Channel::Mic {
+                return Err(format!("la app «{}» no puede ir al canal mic", a.app));
+            }
+            let levels =
+                [a.sidetone.map(HeadsetSetting::Sidetone), a.mic_volume.map(HeadsetSetting::MicVolume)];
+            levels
+                .into_iter()
+                .flatten()
+                .try_for_each(headset::check)
+                .map_err(|e| format!("app «{}»: {e}", a.app))?;
             if !seen.insert(&a.app) {
                 return Err(format!("la app «{}» está repetida", a.app));
             }
@@ -141,13 +204,7 @@ impl Config {
     pub fn apps(&self) -> Vec<AppStatus> {
         self.apps
             .iter()
-            .map(|a| AppStatus {
-                app: a.app.clone(),
-                name: None,
-                playing: false,
-                channel: Some(a.channel),
-                preset: a.preset.clone(),
-            })
+            .map(|a| AppStatus { app: a.app.clone(), name: None, playing: false, rule: Some(a.clone()) })
             .collect()
     }
 
@@ -155,13 +212,23 @@ impl Config {
         self.apps.iter().find(|a| a.app == app).map(|a| a.channel)
     }
 
-    pub fn engine(&self, channel: Channel) -> Engine {
-        let rules = self
-            .apps
-            .iter()
-            .filter(|a| a.channel == channel)
-            .filter_map(|a| Some(Rule { app: a.app.clone(), preset: a.preset.clone()? }))
-            .collect();
+    #[cfg(test)]
+    pub fn rules(&self) -> &[AppRule] {
+        &self.apps
+    }
+
+    /// Reglas de las apps que fijan algún valor.
+    fn engine_rules<T>(&self, value: impl Fn(&AppRule) -> Option<T>) -> Vec<Rule<T>> {
+        self.apps.iter().filter_map(|a| Some(Rule { app: a.app.clone(), value: value(a)? })).collect()
+    }
+
+    /// Para un ajuste de los auriculares: sin apps no hay valor.
+    pub fn headset_engine(&self, value: impl Fn(&AppRule) -> Option<u8>) -> Engine<Option<u8>> {
+        Engine::new(self.engine_rules(|a| value(a).map(Some)), None)
+    }
+
+    pub fn engine(&self, channel: Channel) -> Engine<String> {
+        let rules = self.engine_rules(|a| a.preset.clone().filter(|_| a.channel == channel));
         let base = self.channels.get(&channel).map_or(DEFAULT_PRESET, String::as_str);
         Engine::new(rules, base.into())
     }
@@ -181,8 +248,8 @@ mod tests {
     #[test]
     fn vacio_usa_valores_por_defecto() {
         let c = Config::parse("").unwrap();
-        assert_eq!(c.engine(Channel::Chat).preset(), "plano");
-        assert_eq!(c.presets().len(), 3);
+        assert_eq!(c.engine(Channel::Chat).value(), "plano");
+        assert!(c.presets().iter().all(|p| p.builtin && p.curve.check().is_ok()));
     }
 
     #[test]
@@ -193,6 +260,11 @@ mod tests {
         assert!(e("salida = \"x\"").contains("salida"));
         assert!(e("[presets.x]\ngains = [99,0,0,0,0,0,0,0,0,0]").contains("«x»"));
         assert!(e("[presets.x]\ngains = [1]").contains("gains"));
+        assert!(e("[microphone]\ngate = 3").contains("-80"));
+        assert!(e("[headset]\nsidetone = 11").contains("0 a 10"));
+        assert!(e("leveler = [\"mic\"]").contains("inteligente"));
+        assert!(e("[[apps]]\napp = \"a\"\nchannel = \"mic\"").contains("mic"));
+        assert!(e("[[apps]]\napp = \"a\"\nchannel = \"game\"\nmic_volume = 16").contains("«a»"));
         let app = "[[apps]]\napp = \"a\"\nchannel = \"game\"\n";
         assert!(e(&app.repeat(2)).contains("repetida"));
     }

@@ -1,14 +1,15 @@
 [workspace]
-members = ["proto", "gui"]
+members = ["proto", "fx", "tray", "gui"]
 # La ventana necesita GTK; el servicio, no.
-default-members = [".", "proto"]
+default-members = [".", "proto", "fx"]
 
 [package]
 name = "nova-audio"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2021"
 rust-version = "1.82"
 description = "Canales de audio, EQ y presets automáticos para el Arctis Nova 5/5X en Linux"
+license = "GPL-3.0-or-later"
 
 [dependencies]
 nova-proto = { path = "proto" }

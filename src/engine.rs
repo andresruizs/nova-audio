@@ -1,4 +1,5 @@
-//! Decide qué preset toca en un canal según las aplicaciones abiertas. Lógica pura.
+//! Decide qué valor toca según las aplicaciones abiertas: el preset de un canal o un ajuste
+//! de los auriculares. Lógica pura.
 
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -6,10 +7,10 @@ use std::time::{Duration, Instant};
 /// Margen al cerrar, por si el juego se reinicia o cambia de proceso.
 pub const GRACE: Duration = Duration::from_secs(3);
 
-pub struct Rule {
+pub struct Rule<T> {
     /// Clave de la aplicación, p. ej. `steam:730` o `exe:firefox`.
     pub app: String,
-    pub preset: String,
+    pub value: T,
 }
 
 struct Active {
@@ -18,20 +19,20 @@ struct Active {
     closing: Option<Instant>,
 }
 
-pub struct Engine {
+pub struct Engine<T> {
     /// De mayor a menor prioridad, sin aplicaciones repetidas.
-    rules: Vec<Rule>,
-    /// Preset habitual según la configuración.
-    configured: String,
-    /// Preset habitual en esta sesión.
-    base: String,
+    rules: Vec<Rule<T>>,
+    /// Valor habitual según la configuración.
+    configured: T,
+    /// Valor habitual en esta sesión.
+    base: T,
     /// Elegido a mano con una aplicación abierta; dura lo que ella.
-    manual: Option<String>,
+    manual: Option<T>,
     active: HashMap<String, Active>,
 }
 
-impl Engine {
-    pub fn new(rules: Vec<Rule>, base: String) -> Self {
+impl<T: Clone + PartialEq> Engine<T> {
+    pub fn new(rules: Vec<Rule<T>>, base: T) -> Self {
         Self { rules, configured: base.clone(), base, manual: None, active: HashMap::new() }
     }
 
@@ -80,11 +81,11 @@ impl Engine {
     }
 
     /// Con una aplicación al mando dura hasta que se cierre; si no, pasa a ser el habitual.
-    pub fn set_manual(&mut self, preset: &str) {
+    pub fn set_manual(&mut self, value: T) {
         if self.winner().is_some() {
-            self.manual = Some(preset.to_owned());
+            self.manual = Some(value);
         } else {
-            self.base = preset.to_owned();
+            self.base = value;
         }
     }
 
@@ -95,7 +96,7 @@ impl Engine {
     }
 
     /// Conserva los cambios a mano de antes de recargar, si aún tienen sentido.
-    pub fn inherit(&mut self, old: &Self, exists: impl Fn(&str) -> bool) {
+    pub fn inherit(&mut self, old: &Self, exists: impl Fn(&T) -> bool) {
         if old.base != old.configured && exists(&old.base) {
             self.base.clone_from(&old.base);
         }
@@ -113,10 +114,10 @@ impl Engine {
         self.manual.is_some() || (self.winner().is_none() && self.base != self.configured)
     }
 
-    pub fn preset(&self) -> &str {
+    pub fn value(&self) -> &T {
         match (&self.manual, self.winner()) {
             (Some(manual), _) => manual,
-            (None, Some(rule)) => &self.rules[rule].preset,
+            (None, Some(rule)) => &self.rules[rule].value,
             (None, None) => &self.base,
         }
     }
@@ -126,8 +127,8 @@ impl Engine {
 mod tests {
     use super::*;
 
-    fn engine() -> Engine {
-        let rule = |app: &str, preset: &str| Rule { app: app.into(), preset: preset.into() };
+    fn engine() -> Engine<String> {
+        let rule = |app: &str, preset: &str| Rule { app: app.into(), value: preset.to_owned() };
         Engine::new(vec![rule("steam:730", "pasos"), rule("exe:mpv", "graves")], "plano".into())
     }
 
@@ -135,14 +136,14 @@ mod tests {
     fn aplica_al_abrir_y_revierte_al_cerrar() {
         let (mut e, t) = (engine(), Instant::now());
         e.opened("exe:otra", 1);
-        assert_eq!((e.preset(), e.app()), ("plano", None));
+        assert_eq!((e.value().as_str(), e.app()), ("plano", None));
         e.opened("steam:730", 2);
-        assert_eq!((e.preset(), e.app()), ("pasos", Some("steam:730")));
+        assert_eq!((e.value().as_str(), e.app()), ("pasos", Some("steam:730")));
         e.closed(2, t);
         e.expire(t + GRACE / 2);
-        assert_eq!(e.preset(), "pasos");
+        assert_eq!(e.value().as_str(), "pasos");
         e.expire(t + GRACE);
-        assert_eq!(e.preset(), "plano");
+        assert_eq!(e.value().as_str(), "plano");
         assert_eq!(e.next_expiry(), None);
     }
 
@@ -153,7 +154,7 @@ mod tests {
         e.closed(2, t);
         e.opened("steam:730", 3);
         e.expire(t + GRACE * 2);
-        assert_eq!(e.preset(), "pasos");
+        assert_eq!(e.value().as_str(), "pasos");
     }
 
     #[test]
@@ -172,51 +173,51 @@ mod tests {
         let (mut e, t) = (engine(), Instant::now());
         e.opened("steam:730", 2);
         e.opened("exe:mpv", 3);
-        assert_eq!(e.preset(), "pasos");
+        assert_eq!(e.value().as_str(), "pasos");
         e.closed(2, t);
         e.expire(t + GRACE);
-        assert_eq!(e.preset(), "graves");
+        assert_eq!(e.value().as_str(), "graves");
     }
 
     #[test]
     fn el_cambio_a_mano_dura_hasta_cerrar_la_app() {
         let (mut e, t) = (engine(), Instant::now());
         e.opened("steam:730", 2);
-        e.set_manual("voces");
+        e.set_manual("voces".into());
         // Otra app con menos prioridad no lo quita.
         e.opened("exe:mpv", 3);
-        assert_eq!((e.preset(), e.is_manual()), ("voces", true));
+        assert_eq!((e.value().as_str(), e.is_manual()), ("voces", true));
         e.closed(2, t);
         e.expire(t + GRACE);
-        assert_eq!((e.preset(), e.is_manual()), ("graves", false));
+        assert_eq!((e.value().as_str(), e.is_manual()), ("graves", false));
     }
 
     #[test]
     fn a_mano_sin_apps_pasa_a_ser_el_habitual() {
         let (mut e, t) = (engine(), Instant::now());
-        e.set_manual("voces");
+        e.set_manual("voces".into());
         e.opened("steam:730", 2);
-        assert_eq!((e.preset(), e.is_manual()), ("pasos", false));
+        assert_eq!((e.value().as_str(), e.is_manual()), ("pasos", false));
         e.closed(2, t);
         e.expire(t + GRACE);
-        assert_eq!((e.preset(), e.is_manual()), ("voces", true));
+        assert_eq!((e.value().as_str(), e.is_manual()), ("voces", true));
         e.set_auto();
-        assert_eq!((e.preset(), e.is_manual()), ("plano", false));
+        assert_eq!((e.value().as_str(), e.is_manual()), ("plano", false));
     }
 
     #[test]
     fn recargar_conserva_lo_elegido_a_mano() {
         let mut old = engine();
-        old.set_manual("voces");
+        old.set_manual("voces".into());
         old.opened("steam:730", 2);
-        old.set_manual("graves");
-        let reload = |opened: bool, exists: fn(&str) -> bool| {
+        old.set_manual("graves".into());
+        let reload = |opened: bool, exists: fn(&String) -> bool| {
             let mut e = engine();
             if opened {
                 e.opened("steam:730", 2);
             }
             e.inherit(&old, exists);
-            e.preset().to_owned()
+            e.value().clone()
         };
         assert_eq!(reload(true, |_| true), "graves");
         assert_eq!(reload(false, |_| true), "voces");

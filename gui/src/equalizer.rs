@@ -3,7 +3,7 @@
 use crate::{position, set_options, Context};
 use adw::prelude::*;
 use gtk::{cairo, gdk, glib};
-use nova_proto::{Channel, Curve, Request, Status, BANDS, FREQ_RANGE, GAIN_RANGE, Q_RANGE};
+use nova_proto::{Channel, Curve, Kind, Request, Status, BANDS, FREQ_RANGE, GAIN_RANGE, Q_RANGE};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
@@ -14,6 +14,26 @@ const MARGIN: (f64, f64) = (40.0, 24.0);
 const POINT_RADIUS: f64 = 7.0;
 /// Agrupa los cambios al arrastrar para no saturar el servicio.
 const PREVIEW_DELAY: Duration = Duration::from_millis(60);
+/// Los presets de texto ocupan unos pocos kB.
+const MAX_IMPORT: u64 = 1 << 20;
+
+fn kind_name(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Peak => "Pico",
+        Kind::LowShelf => "Estante grave",
+        Kind::HighShelf => "Estante agudo",
+        Kind::LowPass => "Paso bajo (quita agudos)",
+        Kind::HighPass => "Paso alto (quita graves)",
+    }
+}
+
+fn read_preset(path: &std::path::Path) -> Result<Curve, String> {
+    let size = std::fs::metadata(path).map_err(|e| e.to_string())?.len();
+    if size > MAX_IMPORT {
+        return Err("el archivo es demasiado grande para ser un preset".into());
+    }
+    nova_proto::import(&std::fs::read_to_string(path).map_err(|e| e.to_string())?)
+}
 
 /// Paso entre la gráfica en píxeles y (Hz, dB).
 #[derive(Clone, Copy)]
@@ -74,6 +94,7 @@ pub struct Equalizer {
     presets: gtk::StringList,
     channel_row: adw::ComboRow,
     band_group: adw::PreferencesGroup,
+    kind: adw::ComboRow,
     freq: adw::SpinRow,
     gain: adw::SpinRow,
     q: adw::SpinRow,
@@ -125,6 +146,10 @@ impl Equalizer {
                 .model(&gtk::StringList::new(&channels))
                 .build(),
             band_group: adw::PreferencesGroup::new(),
+            kind: adw::ComboRow::builder()
+                .title("Tipo")
+                .model(&gtk::StringList::new(&Kind::ALL.map(kind_name)))
+                .build(),
             freq: spin("Frecuencia (Hz)", FREQ_RANGE, 1.0, 0),
             gain: spin("Ganancia (dB)", GAIN_RANGE, 0.5, 1),
             q: spin("Q (más alto, más estrecho)", Q_RANGE, 0.1, 2),
@@ -152,6 +177,7 @@ impl Equalizer {
         let graph = adw::PreferencesGroup::new();
         graph.add(&card);
 
+        self.band_group.add(&self.kind);
         for row in [&self.freq, &self.gain, &self.q] {
             self.band_group.add(row);
         }
@@ -163,6 +189,32 @@ impl Equalizer {
                 this.ask_name();
             }
         });
+        let import = gtk::Button::builder()
+            .icon_name("document-open-symbolic")
+            .tooltip_text("Importar de EasyEffects, EqualizerAPO o AutoEq")
+            .valign(gtk::Align::Center)
+            .build();
+        import.add_css_class("flat");
+        let this = Rc::downgrade(self);
+        import.connect_clicked(move |_| {
+            if let Some(this) = this.upgrade() {
+                this.import();
+            }
+        });
+        let write = gtk::Button::builder()
+            .icon_name("media-floppy-symbolic")
+            .tooltip_text("Grabar en la memoria de los auriculares, para usarlos sin este equipo")
+            .valign(gtk::Align::Center)
+            .build();
+        write.add_css_class("flat");
+        let this = Rc::downgrade(self);
+        write.connect_clicked(move |_| {
+            if let Some(this) = this.upgrade() {
+                this.ask_write();
+            }
+        });
+        self.preset_row.add_suffix(&import);
+        self.preset_row.add_suffix(&write);
         let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 8);
         self.remove.set_hexpand(true);
         self.remove.set_halign(gtk::Align::Start);
@@ -188,11 +240,16 @@ impl Equalizer {
         };
         let edited = on(|t| {
             let (mut curve, i) = (t.curve.get(), t.band.get());
+            if let Some(kind) = Kind::ALL.get(t.kind.selected() as usize) {
+                curve.types[i] = *kind;
+            }
             curve.freqs[i] = t.freq.value() as f32;
             curve.gains[i] = t.gain.value() as f32;
             curve.q[i] = t.q.value() as f32;
             t.edit(curve);
         });
+        let kind = edited.clone();
+        self.kind.connect_selected_notify(move |_| kind());
         for row in [&self.freq, &self.gain, &self.q] {
             let edited = edited.clone();
             row.connect_value_notify(move |_| edited());
@@ -305,8 +362,10 @@ impl Equalizer {
     fn show(&self) {
         let (curve, i, dirty) = (self.curve.get(), self.band.get(), self.is_dirty());
         let before = self.context.updating.replace(true);
-        let kind = ["estante grave", "pico", "estante agudo"][usize::from(i > 0) + usize::from(i == BANDS - 1)];
-        self.band_group.set_title(&format!("Banda {} · {kind}", i + 1));
+        self.band_group.set_title(&format!("Banda {}", i + 1));
+        let kind = Kind::ALL.iter().position(|k| *k == curve.types[i]).unwrap_or(0);
+        self.kind.set_selected(kind as u32);
+        self.gain.set_sensitive(curve.types[i].uses_gain());
         self.freq.set_value(f64::from(curve.freqs[i]));
         self.gain.set_value(f64::from(curve.gains[i]));
         self.q.set_value(f64::from(curve.q[i]));
@@ -333,7 +392,7 @@ impl Equalizer {
     }
 
     fn preview(&self) {
-        let wanted = self.is_dirty().then(|| Channel::ALL[self.channel_row.selected() as usize % 3]);
+        let wanted = self.is_dirty().then(|| Channel::ALL[self.channel_row.selected() as usize % Channel::ALL.len()]);
         if self.previewing.get() != wanted {
             self.stop_preview();
         }
@@ -390,6 +449,47 @@ impl Equalizer {
         });
         dialog.present(Some(&self.page));
         entry.grab_focus();
+    }
+
+    /// Lo importado se oye y se puede retocar antes de guardarlo.
+    fn import(self: &Rc<Self>) {
+        let window = self.page.root().and_downcast::<gtk::Window>();
+        let this = Rc::downgrade(self);
+        gtk::FileDialog::builder().title("Importar preset").build().open(
+            window.as_ref(),
+            gtk::gio::Cancellable::NONE,
+            move |file| {
+                // Cancelar también llega como error.
+                let (Some(this), Ok(file)) = (this.upgrade(), file) else { return };
+                let Some(path) = file.path() else { return };
+                match read_preset(&path) {
+                    Ok(curve) => {
+                        this.edit(curve);
+                        this.ask_name();
+                    }
+                    Err(e) => this.context.toast(&format!("No se pudo importar: {e}")),
+                }
+            },
+        );
+    }
+
+    fn ask_write(self: &Rc<Self>) {
+        let dialog = adw::AlertDialog::builder()
+            .heading("¿Grabar en los auriculares?")
+            .body("Sustituye el ecualizador que tienen guardado. Se sumará al del canal: si usas los dos a la vez, el efecto será doble.")
+            .default_response("cancel")
+            .close_response("cancel")
+            .build();
+        dialog.add_responses(&[("cancel", "Cancelar"), ("write", "Grabar")]);
+        dialog.set_response_appearance("write", adw::ResponseAppearance::Destructive);
+        let this = Rc::downgrade(self);
+        dialog.connect_response(Some("write"), move |_, _| {
+            let Some(this) = this.upgrade() else { return };
+            if this.context.send(&Request::WriteHeadsetCurve { curve: this.curve.get() }) {
+                this.context.toast("Grabado en los auriculares");
+            }
+        });
+        dialog.present(Some(&self.page));
     }
 
     fn names(&self) -> Vec<String> {

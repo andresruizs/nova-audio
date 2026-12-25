@@ -1,0 +1,12 @@
+[Unit]
+Description=Icono de bandeja de nova-audio
+PartOf=graphical-session.target
+After=graphical-session.target nova-audio.service
+
+[Service]
+ExecStart=%h/.local/bin/nova-audio-tray
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=graphical-session.target
