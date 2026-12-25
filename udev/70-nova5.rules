@@ -1,0 +1,2 @@
+# Acceso sin root al dongle del Arctis Nova 5/5X para el usuario con la sesión abierta.
+KERNEL=="hidraw*", ATTRS{idVendor}=="1038", ATTRS{idProduct}=="2232|2253|2255|2264", TAG+="uaccess"

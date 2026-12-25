@@ -1,0 +1,36 @@
+# Configuración de nova-audio. Se aplica con: nova-audio recargar
+
+# Salida de los canales. Sin esta línea se buscan los auriculares.
+# Los nombres salen con: pactl list short sinks
+# output = "alsa_output.usb-..."
+
+# Preset habitual de cada canal.
+[channels]
+game = "plano"
+chat = "plano"
+media = "plano"
+
+# Apps: a qué canal van y, si se quiere, qué preset activan mientras están abiertas.
+# «nova-audio estado» muestra la clave de cada app que suena.
+# Si coinciden varias en un canal, manda la que esté antes en esta lista.
+[[apps]]
+app = "steam:730"
+channel = "game"
+preset = "pasos"
+
+[[apps]]
+app = "exe:discord"
+channel = "chat"
+
+[[apps]]
+app = "exe:mpv"
+channel = "media"
+preset = "graves"
+
+# Presets propios, además de plano, graves y pasos. Ganancias entre -12 y 12 dB.
+# La primera banda es un estante grave, la última un estante agudo y el resto, picos.
+[presets.voces]
+gains = [-3, -2, 0, 0, 1, 3, 3, 2, 0, 0]
+# Opcionales; estos son los valores por defecto:
+# freqs = [32, 64, 125, 250, 500, 1000, 2000, 4000, 8000, 16000]
+# q = [1, 1, 1, 1, 1, 1, 1, 1, 1, 1]

@@ -1,0 +1,14 @@
+[Unit]
+Description=Canales de audio y presets del Arctis Nova 5/5X
+After=pipewire.service wireplumber.service
+Wants=pipewire.service
+# Si PipeWire se reinicia, se reintenta hasta que vuelva.
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=%h/.local/bin/nova-audio servicio
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=default.target

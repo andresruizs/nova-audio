@@ -1,0 +1,25 @@
+[workspace]
+members = ["proto", "gui"]
+# La ventana necesita GTK; el servicio, no.
+default-members = [".", "proto"]
+
+[package]
+name = "nova-audio"
+version = "0.3.0"
+edition = "2021"
+rust-version = "1.82"
+description = "Canales de audio, EQ y presets automáticos para el Arctis Nova 5/5X en Linux"
+
+[dependencies]
+nova-proto = { path = "proto" }
+libc = "0.2"
+pipewire = "0.10"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml_edit = "0.25"
+toml = { version = "0.9", default-features = false, features = ["parse", "serde", "std"] }
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true

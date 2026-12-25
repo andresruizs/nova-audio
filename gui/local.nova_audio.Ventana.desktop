@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Nova Audio
+Comment=Canales, ecualizador y presets por aplicación
+Exec=nova-audio-gui
+Icon=audio-headphones
+Categories=AudioVideo;Audio;Mixer;
+Keywords=ecualizador;volumen;arctis;steelseries;
+StartupNotify=true

@@ -1,0 +1,2 @@
+# Los scripts deben conservar finales de línea de Linux también en Windows.
+* text=auto eol=lf

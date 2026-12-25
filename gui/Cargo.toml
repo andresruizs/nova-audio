@@ -1,0 +1,11 @@
+[package]
+name = "nova-audio-gui"
+version = "0.3.0"
+edition = "2021"
+rust-version = "1.92"
+description = "Ventana de nova-audio"
+
+[dependencies]
+nova-proto = { path = "../proto" }
+adw = { package = "libadwaita", version = "0.9", features = ["v1_5"] }
+gtk = { package = "gtk4", version = "0.11", features = ["v4_12"] }
