@@ -44,6 +44,8 @@ Abre «Nova Audio» desde el menú de aplicaciones:
 
 El icono de bandeja muestra la batería y permite cambiar de preset sin abrir la ventana.
 
+En KDE Plasma la ventana usa los colores de tu esquema y formas al estilo Breeze.
+
 Cerrar la ventana no detiene nada: el trabajo lo hace el servicio.
 
 La ventana escribe en `~/.config/nova-audio/config.toml` y conserva los comentarios. También se puede editar a mano y aplicar con `nova-audio recargar`.

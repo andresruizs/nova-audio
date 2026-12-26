@@ -5,6 +5,7 @@ mod equalizer;
 mod headset;
 mod microphone;
 mod mixer;
+mod plasma;
 mod widgets;
 
 use adw::prelude::*;
@@ -245,6 +246,7 @@ fn build(app: &adw::Application) {
 
 fn main() -> gtk::glib::ExitCode {
     let app = adw::Application::builder().application_id(APP_ID).build();
+    app.connect_startup(|_| plasma::setup());
     app.connect_activate(build);
     app.run()
 }

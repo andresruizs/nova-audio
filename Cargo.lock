@@ -886,7 +886,7 @@ dependencies = [
 
 [[package]]
 name = "nova-audio"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "libc",
  "nova-proto",
@@ -899,7 +899,7 @@ dependencies = [
 
 [[package]]
 name = "nova-audio-gui"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "gtk4",
  "libadwaita",
@@ -908,7 +908,7 @@ dependencies = [
 
 [[package]]
 name = "nova-audio-tray"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "ksni",
  "nova-proto",
@@ -916,14 +916,14 @@ dependencies = [
 
 [[package]]
 name = "nova-fx"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "nnnoiseless",
 ]
 
 [[package]]
 name = "nova-proto"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "serde",
  "serde_json",
